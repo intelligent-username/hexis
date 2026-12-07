@@ -1,4 +1,8 @@
 
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.core.interfaces
 
 import com.loc.hexis.core.habits.TimeDivision
@@ -114,4 +118,6 @@ data class ActivePomodoroSessionData(
     val isPaused: Boolean = false,
     val pausedSecondsRemaining: Int = 0,
     val totalDurationSeconds: Int = 0,
+    val cyclesCompleted: Int = 0,
+    val currentSessionInBatch: Int = 1,
 )

@@ -1,4 +1,8 @@
 ﻿
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.setting
 
 import androidx.compose.runtime.Immutable
@@ -32,6 +36,8 @@ data class SettingsState(
     val isLockVaultNotesOn: Boolean = false,
     val vaultPasswordHash: String? = null,
     val showPomodoroPieChart: Boolean = true,
+    val countIncompletePomodoroTowardsStreak: Boolean = true,
+    val countIncompletePomodoroTowardsTotal: Boolean = true,
     val isDayCutoffEnabled: Boolean = false,
     val dayCutoffHour: Int = 4,
 )

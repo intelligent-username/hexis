@@ -1,4 +1,8 @@
 
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.core.tasks
 
 import kotlinx.coroutines.flow.Flow
@@ -28,4 +32,6 @@ interface PomodoroRepo {
     suspend fun getSessionCountsByHabit(): List<Pair<Long?, Int>>
 
     suspend fun getAllSessions(): List<PomodoroSession>
+
+    fun getSessionsFlow(): Flow<List<PomodoroSession>>
 }

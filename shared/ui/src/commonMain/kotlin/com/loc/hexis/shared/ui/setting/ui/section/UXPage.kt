@@ -1,4 +1,8 @@
 ﻿
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.setting.ui.section
 
 import androidx.compose.foundation.background
@@ -47,9 +51,25 @@ import com.loc.hexis.shared.ui.setting.SettingsAction
 import com.loc.hexis.shared.ui.setting.SettingsState
 import com.loc.hexis.shared.ui.theme.flexFontEmphasis
 import com.loc.hexis.shared.ui.theme.flexFontRounded
-import hexis.shared.ui.generated.resources.*
+import hexis.shared.ui.generated.resources.Res
+import hexis.shared.ui.generated.resources.biometric_lock
+import hexis.shared.ui.generated.resources.biometric_lock_desc
+import hexis.shared.ui.generated.resources.nav_arrow_back
+import hexis.shared.ui.generated.resources.pause_notifications
+import hexis.shared.ui.generated.resources.pause_notifications_desc
+import hexis.shared.ui.generated.resources.reorder_habits
+import hexis.shared.ui.generated.resources.reorder_habits_desc
+import hexis.shared.ui.generated.resources.reorder_tasks
+import hexis.shared.ui.generated.resources.reorder_tasks_desc
+import hexis.shared.ui.generated.resources.show_habits
+import hexis.shared.ui.generated.resources.show_habits_desc
+import hexis.shared.ui.generated.resources.starting_day
+import hexis.shared.ui.generated.resources.starting_day_desc
 import hexis.shared.ui.generated.resources.ui_haptics_description
 import hexis.shared.ui.generated.resources.ui_haptics_title
+import hexis.shared.ui.generated.resources.use_24Hr
+import hexis.shared.ui.generated.resources.use_24Hr_desc
+import hexis.shared.ui.generated.resources.ux
 import kotlinx.datetime.DayOfWeek
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -318,7 +338,7 @@ fun UXPage(state: SettingsState, onAction: (SettingsAction) -> Unit, onNavigateB
                 }
             }
 
-            // Tasks & Pomodoro Settings sub-section
+            // Tasks Settings sub-section
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -362,29 +382,6 @@ fun UXPage(state: SettingsState, onAction: (SettingsAction) -> Unit, onNavigateB
                                     onCheckedChange = {
                                         onAction(SettingsAction.ChangePutNewTasksAtTop(it))
                                         if (it != state.putNewTasksAtTop) toggleFeedback(it)
-                                    },
-                                )
-                            },
-                            colors = listItemColors(),
-                            modifier = Modifier.clip(middleItemShape()),
-                        )
-
-                        ListItem(
-                            headlineContent = {
-                                Text(text = "Show pie chart in Pomodoro History tab")
-                            },
-                            supportingContent = {
-                                Text(
-                                    text =
-                                        "Display category breakdown pie chart in Pomodoro history"
-                                )
-                            },
-                            trailingContent = {
-                                ExpressiveSwitch(
-                                    checked = state.showPomodoroPieChart,
-                                    onCheckedChange = {
-                                        onAction(SettingsAction.ChangeShowPomodoroPieChart(it))
-                                        if (it != state.showPomodoroPieChart) toggleFeedback(it)
                                     },
                                 )
                             },
@@ -448,6 +445,67 @@ fun UXPage(state: SettingsState, onAction: (SettingsAction) -> Unit, onNavigateB
                                 modifier = Modifier.clip(endItemShape()),
                             )
                         }
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Pomodoro",
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = flexFontEmphasis()),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        ListItem(
+                            headlineContent = {
+                                Text("Let history count incomplete sessions towards the session streak count")
+                            },
+                            trailingContent = {
+                                ExpressiveSwitch(
+                                    checked = state.countIncompletePomodoroTowardsStreak,
+                                    onCheckedChange = {
+                                        onAction(SettingsAction.ChangeCountIncompletePomodoroTowardsStreak(it))
+                                        if (it != state.countIncompletePomodoroTowardsStreak) toggleFeedback(it)
+                                    },
+                                )
+                            },
+                            colors = listItemColors(),
+                            modifier = Modifier.clip(leadingItemShape()),
+                        )
+                        ListItem(
+                            headlineContent = {
+                                Text("Let history count incomplete sessions towards total")
+                            },
+                            supportingContent = { Text("Include incomplete sessions in history session totals") },
+                            trailingContent = {
+                                ExpressiveSwitch(
+                                    checked = state.countIncompletePomodoroTowardsTotal,
+                                    onCheckedChange = {
+                                        onAction(SettingsAction.ChangeCountIncompletePomodoroTowardsTotal(it))
+                                        if (it != state.countIncompletePomodoroTowardsTotal) toggleFeedback(it)
+                                    },
+                                )
+                            },
+                            colors = listItemColors(),
+                            modifier = Modifier.clip(middleItemShape()),
+                        )
+                        ListItem(
+                            headlineContent = { Text("Show pie chart in Pomodoro History tab") },
+                            supportingContent = { Text("Display habit breakdown pie chart in Pomodoro history") },
+                            trailingContent = {
+                                ExpressiveSwitch(
+                                    checked = state.showPomodoroPieChart,
+                                    onCheckedChange = {
+                                        onAction(SettingsAction.ChangeShowPomodoroPieChart(it))
+                                        if (it != state.showPomodoroPieChart) toggleFeedback(it)
+                                    },
+                                )
+                            },
+                            colors = listItemColors(),
+                            modifier = Modifier.clip(endItemShape()),
+                        )
                     }
                 }
             }

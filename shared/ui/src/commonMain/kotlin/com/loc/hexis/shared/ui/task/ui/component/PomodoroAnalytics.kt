@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.task.ui.component
 
 import androidx.compose.foundation.Canvas
@@ -59,6 +63,8 @@ import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.tasks.PomodoroDayCount
 import com.loc.hexis.core.tasks.PomodoroRepo
+import com.loc.hexis.core.tasks.PomodoroSession
+import com.loc.hexis.core.tasks.PomodoroSettings
 import com.loc.hexis.shared.ui.components.HexisBottomSheet
 import com.loc.hexis.shared.ui.theme.flexFontEmphasis
 import com.loc.hexis.shared.ui.theme.flexFontRounded
@@ -84,13 +90,31 @@ fun PomodoroAnalytics(onDismiss: () -> Unit, onSelectHabit: (Long?, String) -> U
     val showPieChart by
         settingsDatastore.getShowPomodoroPieChartPref().collectAsState(initial = true)
 
-    val dayCounts by repo.getSessionCountsByDay().collectAsState(initial = emptyList())
-    val dayMinutes by repo.getSessionMinutesByDay().collectAsState(initial = emptyList())
+    val settings by settingsDatastore.getPomodoroSettings().collectAsState(initial = PomodoroSettings())
+    val sessions by remember(repo) { repo.getSessionsFlow() }.collectAsState(initial = emptyList())
+    val countedSessions =
+        remember(sessions, settings.countIncompleteTowardsTotal) {
+            sessions.filter { settings.countIncompleteTowardsTotal || it.completed }
+        }
+    val dayMinutes =
+        remember(sessions, settings.countIncompleteTowardsTotal) {
+            sessions.groupBy { it.timeStarted.date }.map { (date, group) ->
+                PomodoroDayCount(
+                    date = date,
+                    count = group.count { settings.countIncompleteTowardsTotal || it.completed },
+                    totalMinutes = group.sumOf { (it.timeCompletedMinutes ?: 0f).toDouble() }.toFloat(),
+                )
+            }.sortedBy { it.date }
+        }
     val dayMinutesMap = remember(dayMinutes) { dayMinutes.associateBy { it.date } }
     val maxMinutes = remember(dayMinutes) { dayMinutes.maxOfOrNull { it.totalMinutes } ?: 0f }
-    val dates = remember(dayCounts) { dayCounts.map { it.date } }
+    val dates =
+        remember(sessions, settings.countIncompleteTowardsStreak) {
+            sessions.filter { settings.countIncompleteTowardsStreak || it.completed }
+                .map { it.timeStarted.date }.distinct().sorted()
+        }
 
-    val totalSessions = dayCounts.sumOf { it.count }
+    val totalSessions = countedSessions.size
     val totalMinutes =
         remember(dayMinutes) { dayMinutes.sumOf { it.totalMinutes.toDouble() }.toFloat() }
     val currentStreak = remember(dates) { countCurrentStreak(dates) }
@@ -154,7 +178,7 @@ fun PomodoroAnalytics(onDismiss: () -> Unit, onSelectHabit: (Long?, String) -> U
                     .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (dayCounts.isNotEmpty()) {
+            if (sessions.isNotEmpty()) {
                 StatsRow(
                     totalSessions = totalSessions,
                     totalMinutes = totalMinutes,
@@ -164,6 +188,7 @@ fun PomodoroAnalytics(onDismiss: () -> Unit, onSelectHabit: (Long?, String) -> U
 
                 if (showPieChart) {
                     HabitBreakdownChart(
+                        sessions = countedSessions,
                         onSelectHabit = { habitId, title ->
                             onSelectHabit(habitId, title)
                             onDismiss()
@@ -388,16 +413,18 @@ private fun SessionHeatMap(
 }
 
 @Composable
-private fun HabitBreakdownChart(onSelectHabit: (Long?, String) -> Unit = { _, _ -> }) {
-    val repo: PomodoroRepo = koinInject()
+private fun HabitBreakdownChart(
+    sessions: List<PomodoroSession>,
+    onSelectHabit: (Long?, String) -> Unit = { _, _ -> },
+) {
     val habitRepo: HabitRepo = koinInject()
 
     data class HabitCount(val id: Long?, val count: Int, val title: String)
 
     var displayData by remember { mutableStateOf<List<HabitCount>>(emptyList()) }
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        val counts = repo.getSessionCountsByHabit()
+    androidx.compose.runtime.LaunchedEffect(sessions) {
+        val counts = sessions.groupingBy { it.linkedHabitId }.eachCount().toList()
         val allEntries =
             counts
                 .map { (id, c) ->

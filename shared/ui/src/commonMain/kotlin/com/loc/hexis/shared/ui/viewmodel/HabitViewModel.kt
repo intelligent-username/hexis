@@ -24,6 +24,7 @@ import com.loc.hexis.core.habits.Habit
 import com.loc.hexis.core.habits.HabitRepo
 import com.loc.hexis.core.interfaces.AlarmScheduler
 import com.loc.hexis.core.interfaces.SettingsDatastore
+import com.loc.hexis.core.interfaces.WidgetRefresher
 import com.loc.hexis.core.now
 import com.loc.hexis.shared.ui.habit.HabitState
 import com.loc.hexis.shared.ui.habit.HabitsAction
@@ -52,6 +53,7 @@ class HabitViewModel(
     @Provided private val scheduler: AlarmScheduler,
     @Provided private val repo: HabitRepo,
     @Provided private val datastore: SettingsDatastore,
+    @Provided private val widgetRefresher: WidgetRefresher? = null,
 ) : ViewModel() {
     private var habitStatusJob: Job? = null
     private var overallAnalyticsJob: Job? = null
@@ -198,6 +200,7 @@ class HabitViewModel(
                         if (action.isArchived) currentArchived.add(action.id)
                         else currentArchived.remove(action.id)
                         datastore.setArchivedHabitIds(currentArchived)
+                        widgetRefresher?.refreshHabitWidgets()
                         repo.getHabitById(action.id)?.let { updateHabitReminder(it) }
                     } catch (e: CancellationException) {
                         throw e

@@ -2,6 +2,7 @@
 package com.loc.hexis.widgets.single_note_widget
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -133,7 +134,14 @@ class SingleNoteWidget : GlanceAppWidget(), KoinComponent {
                     .collectAsState(com.loc.hexis.core.theme.PaletteStyle.TONALSPOT)
             val isMaterialYou by themeDatastore.getMaterialYouFlow().collectAsState(false)
 
-            val isDark = appTheme == com.loc.hexis.core.theme.AppTheme.DARK || isAmoled
+            val isDark =
+                when (appTheme) {
+                    com.loc.hexis.core.theme.AppTheme.DARK -> true
+                    com.loc.hexis.core.theme.AppTheme.LIGHT -> false
+                    com.loc.hexis.core.theme.AppTheme.SYSTEM ->
+                        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                            Configuration.UI_MODE_NIGHT_YES
+                }
 
             val colors =
                 rememberWidgetColorProviders(

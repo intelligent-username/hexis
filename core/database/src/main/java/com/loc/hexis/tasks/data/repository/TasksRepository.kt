@@ -2,6 +2,7 @@
 package com.loc.hexis.tasks.data.repository
 
 import com.loc.hexis.core.data.notification.HexisNotificationManager
+import com.loc.hexis.core.interfaces.WidgetRefresher
 import com.loc.hexis.core.tasks.Category
 import com.loc.hexis.core.tasks.Task
 import com.loc.hexis.core.tasks.TaskRepo
@@ -24,6 +25,7 @@ class TasksRepository(
     private val tasksDao: TasksDao,
     private val categoryDao: CategoryDao,
     @Provided private val notificationManager: HexisNotificationManager,
+    @Provided private val widgetRefresher: WidgetRefresher? = null,
 ) : TaskRepo {
 
     private val tasksFlow =
@@ -67,6 +69,7 @@ class TasksRepository(
 
     override suspend fun updateTaskIndexById(id: Long, index: Int) {
         tasksDao.updateTaskIndexById(id, index)
+        widgetRefresher?.refreshTaskWidgets()
     }
 
     override suspend fun upsertTask(task: Task) {
@@ -75,25 +78,32 @@ class TasksRepository(
         if (task.status) {
             notificationManager.cancelNotification(task)
         }
+        widgetRefresher?.refreshTaskWidgets()
     }
 
     override suspend fun deleteTask(task: Task) {
         tasksDao.deleteTask(task.toTaskEntity())
+        widgetRefresher?.refreshTaskWidgets()
     }
 
     override suspend fun upsertCategory(category: Category) {
         categoryDao.upsertCategory(category.toCategoryEntity())
+        widgetRefresher?.refreshTaskWidgets()
     }
 
     override suspend fun deleteCategory(category: Category) {
         categoryDao.deleteCategory(category.toCategoryEntity())
+        widgetRefresher?.refreshTaskWidgets()
     }
 
     override suspend fun importTasks(tasks: List<Task>): List<Long> {
-        return tasksDao.upsertTasks(tasks.map { it.toTaskEntity() })
+        val ids = tasksDao.upsertTasks(tasks.map { it.toTaskEntity() })
+        widgetRefresher?.refreshTaskWidgets()
+        return ids
     }
 
     override suspend fun deleteTasksByIds(ids: List<Long>) {
         tasksDao.deleteTasksByIds(ids)
+        widgetRefresher?.refreshTaskWidgets()
     }
 }

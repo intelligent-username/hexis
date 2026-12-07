@@ -44,18 +44,19 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
-import com.loc.hexis.widgets.R
 import com.loc.hexis.core.data.AppIntents
+import com.loc.hexis.core.getLogicalToday
 import com.loc.hexis.core.habits.Habit
 import com.loc.hexis.core.habits.HabitRepo
 import com.loc.hexis.core.habits.HabitStatus
+import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.interfaces.WidgetActions
 import com.loc.hexis.core.now
+import com.loc.hexis.widgets.R
 import com.loc.hexis.widgets.WidgetSize
 import com.loc.hexis.widgets.rememberWidgetColorProviders
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -66,11 +67,16 @@ class HabitOverviewWidget : GlanceAppWidget(), KoinComponent {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = get<HabitRepo>()
         val themeDatastore = get<ThemeDatastore>()
+        val settingsDatastore = get<SettingsDatastore>()
 
         provideContent {
             val size = LocalSize.current
             val scope = rememberCoroutineScope()
             val habits by repo.getHabitsWithStatus().collectAsState(initial = emptyList())
+            val archivedIds by settingsDatastore.getArchivedHabitIds().collectAsState(emptySet())
+            val cutoffEnabled by settingsDatastore.getDayCutoffEnabledPref().collectAsState(false)
+            val cutoffHour by settingsDatastore.getDayCutoffHourPref().collectAsState(4)
+            val today = getLogicalToday(cutoffEnabled, cutoffHour)
 
             val appTheme by
                 themeDatastore
@@ -98,21 +104,21 @@ class HabitOverviewWidget : GlanceAppWidget(), KoinComponent {
                     Content(
                         habitsWithStatus =
                             habits.filter {
-                                it.first.days.any { day -> day == LocalDate.now().dayOfWeek }
+                                it.first.id !in archivedIds && today.dayOfWeek in it.first.days
                             },
                         onUpdateHabit = { habitWithStatus ->
                             scope.launch {
                                 if (habitWithStatus.second) {
                                     repo.deleteHabitStatus(
                                         habitId = habitWithStatus.first.id,
-                                        date = LocalDate.now(),
+                                        date = getLogicalToday(cutoffEnabled, cutoffHour),
                                     )
                                 } else {
                                     repo.insertHabitStatus(
                                         habitStatus =
                                             HabitStatus(
                                                 habitId = habitWithStatus.first.id,
-                                                date = LocalDate.now(),
+                                                date = getLogicalToday(cutoffEnabled, cutoffHour),
                                                 value = habitWithStatus.first.targetValue ?: 1.0,
                                             )
                                     )

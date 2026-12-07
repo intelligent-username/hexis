@@ -1,4 +1,8 @@
 ﻿
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.setting
 
 import androidx.compose.ui.graphics.Color
@@ -48,6 +52,10 @@ sealed interface SettingsAction {
     data class SetVaultPasswordHash(val hash: String?) : SettingsAction
 
     data class ChangeShowPomodoroPieChart(val pref: Boolean) : SettingsAction
+
+    data class ChangeCountIncompletePomodoroTowardsStreak(val pref: Boolean) : SettingsAction
+
+    data class ChangeCountIncompletePomodoroTowardsTotal(val pref: Boolean) : SettingsAction
 
     data class ChangeDayCutoffEnabled(val pref: Boolean) : SettingsAction
 

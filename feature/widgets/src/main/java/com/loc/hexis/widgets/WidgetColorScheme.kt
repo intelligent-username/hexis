@@ -80,5 +80,9 @@ fun rememberWidgetColorProviders(
                 )
         }
 
-    return Material3ColorProviders(light = lightScheme, dark = darkScheme)
+    return when (appTheme) {
+        AppTheme.LIGHT -> Material3ColorProviders(light = lightScheme, dark = lightScheme)
+        AppTheme.DARK -> Material3ColorProviders(light = darkScheme, dark = darkScheme)
+        AppTheme.SYSTEM -> Material3ColorProviders(light = lightScheme, dark = darkScheme)
+    }
 }

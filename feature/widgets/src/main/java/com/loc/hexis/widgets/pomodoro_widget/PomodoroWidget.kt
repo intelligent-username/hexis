@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.pomodoro_widget
 
 import android.content.Context
@@ -5,10 +9,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
+import android.util.TypedValue
+import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -25,6 +31,7 @@ import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
@@ -60,6 +67,7 @@ import com.loc.hexis.widgets.rememberWidgetColorProviders
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.time.Clock
+import kotlinx.coroutines.flow.first
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 
@@ -70,14 +78,19 @@ class PomodoroWidget : GlanceAppWidget(), KoinComponent {
         val settingsDatastore = get<SettingsDatastore>()
         val pomodoroRepo = get<PomodoroRepo>()
         val themeDatastore = get<ThemeDatastore>()
+        val settingsFlow = settingsDatastore.getPomodoroSettings()
+        val sessionFlow = settingsDatastore.getActivePomodoroSessionData()
+        val statsFlow = pomodoroRepo.getTodayStatsFlow()
+        val initialSettings = settingsFlow.first()
+        val initialSession = sessionFlow.first()
+        val initialStats = statsFlow.first()
 
         provideContent {
-            val size = LocalSize.current
             val pomodoroSettings by
-                settingsDatastore.getPomodoroSettings().collectAsState(initial = PomodoroSettings())
+                settingsFlow.collectAsState(initial = initialSettings)
             val activeSessionData by
-                settingsDatastore.getActivePomodoroSessionData().collectAsState(initial = null)
-            val todayStats by pomodoroRepo.getTodayStatsFlow().collectAsState(initial = null)
+                sessionFlow.collectAsState(initial = initialSession)
+            val todayStats by statsFlow.collectAsState(initial = initialStats)
 
             val appTheme by
                 themeDatastore.getAppThemeFlow().collectAsState(initial = AppTheme.SYSTEM)
@@ -96,14 +109,12 @@ class PomodoroWidget : GlanceAppWidget(), KoinComponent {
                     isMaterialYou = isMaterialYou,
                 )
 
-            key(size, pomodoroSettings, activeSessionData, todayStats) {
-                GlanceTheme(colors = colors) {
-                    PomodoroWidgetContent(
-                        settings = pomodoroSettings,
-                        activeSession = activeSessionData,
-                        stats = todayStats,
-                    )
-                }
+            GlanceTheme(colors = colors) {
+                PomodoroWidgetContent(
+                    settings = pomodoroSettings,
+                    activeSession = activeSessionData,
+                    stats = todayStats,
+                )
             }
         }
     }
@@ -134,6 +145,42 @@ private fun colorToInt(c: Color): Int =
         ((c.red * 255f).roundToInt() shl 16) or
         ((c.green * 255f).roundToInt() shl 8) or
         ((c.blue * 255f).roundToInt())
+
+@Composable
+private fun PomodoroWidgetTimer(
+    timeDisplay: String,
+    targetEndTimeMillis: Long?,
+    fontSize: TextUnit,
+) {
+    if (targetEndTimeMillis == null) {
+        Text(
+            text = timeDisplay,
+            style = TextStyle(
+                fontWeight = FontWeight.Bold,
+                fontSize = fontSize,
+                color = GlanceTheme.colors.onSurface,
+            ),
+            maxLines = 1,
+        )
+    } else {
+        val context = LocalContext.current
+        val textColor = colorToInt(GlanceTheme.colors.onSurface.getColor(context))
+        val views =
+            RemoteViews(context.packageName, R.layout.pomodoro_widget_timer).apply {
+                setChronometerCountDown(R.id.pomodoro_countdown, true)
+                setChronometer(
+                    R.id.pomodoro_countdown,
+                    SystemClock.elapsedRealtime() +
+                        (targetEndTimeMillis - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0),
+                    null,
+                    true,
+                )
+                setTextColor(R.id.pomodoro_countdown, textColor)
+                setTextViewTextSize(R.id.pomodoro_countdown, TypedValue.COMPLEX_UNIT_SP, fontSize.value)
+            }
+        AndroidRemoteViews(views)
+    }
+}
 
 @GlanceComposable
 @Composable
@@ -178,7 +225,7 @@ private fun PomodoroRing(
 
     Image(
         provider = ImageProvider(bitmap),
-        contentDescription = "Pomodoro Progress Ring",
+        contentDescription = "Pomodoro Timer",
         modifier = modifier,
     )
 }
@@ -206,52 +253,68 @@ private fun PomodoroWidgetContent(
     val isSessionRunning =
         activeSession != null && !activeSession.isPaused && activeSession.targetEndTimeMillis > nowMs
     val isSessionPaused = activeSession != null && activeSession.isPaused
+    val isBreak = activeSession != null && activeSession.phase != "FOCUS"
+    val canResume =
+        isSessionPaused && activeSession != null &&
+            (activeSession.sessionId > 0 ||
+                activeSession.pausedSecondsRemaining < activeSession.totalDurationSeconds)
+    val isExpired = activeSession != null && !activeSession.isPaused && !isSessionRunning
+    val timerAction = if (isSessionRunning || isExpired) openRootAction else startFocusAction
+    val timerLabel =
+        when {
+            isSessionRunning || isExpired -> "Open Timer"
+            canResume -> "Resume"
+            isBreak -> "Start Break"
+            else -> "Start Focus"
+        }
 
     val (timeDisplay, statusLabel, progressFraction) =
         when {
             isSessionRunning && activeSession != null -> {
-                val totalSec =
-                    if (activeSession.totalDurationSeconds > 0) activeSession.totalDurationSeconds
-                    else max((activeSession.focusMinutes * 60).toInt(), 1)
                 val remainingSec =
-                    ((activeSession.targetEndTimeMillis - nowMs) / 1000).coerceAtLeast(0).toInt()
+                    ((activeSession.targetEndTimeMillis - nowMs + 999) / 1000).coerceIn(0, 86400).toInt()
                 val m = remainingSec / 60
                 val s = remainingSec % 60
-                val fraction = (totalSec - remainingSec).toFloat() / totalSec.toFloat()
                 val formatted = "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
                 val label = if (activeSession.phase == "FOCUS") "Focusing" else "Break"
-                Triple(formatted, label, fraction.coerceIn(0f, 1f))
+                Triple(formatted, label, 1f)
             }
             isSessionPaused && activeSession != null -> {
                 val totalSec =
                     if (activeSession.totalDurationSeconds > 0) activeSession.totalDurationSeconds
                     else max((activeSession.focusMinutes * 60).toInt(), 1)
-                val remainingSec = activeSession.pausedSecondsRemaining.coerceAtLeast(0)
+                val remainingSec = activeSession.pausedSecondsRemaining.coerceIn(0, totalSec)
                 val m = remainingSec / 60
                 val s = remainingSec % 60
                 val fraction = (totalSec - remainingSec).toFloat() / totalSec.toFloat()
                 val formatted = "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
-                val label = if (activeSession.phase == "FOCUS") "Paused" else "Break Paused"
+                val label =
+                    when {
+                        canResume -> if (isBreak) "Break Paused" else "Paused"
+                        isBreak -> "Ready for Break"
+                        else -> "Ready to Focus"
+                    }
                 Triple(formatted, label, fraction.coerceIn(0f, 1f))
             }
+            isExpired -> Triple("00:00", if (isBreak) "Break Finished" else "Focus Finished", 1f)
             else -> {
-                val focusM = settings.focusMinutes.toInt()
-                Triple("${focusM.toString().padStart(2, '0')}:00", "Ready to Focus", 0f)
+                val seconds = (settings.focusMinutes * 60).toInt()
+                Triple(
+                    "${(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}",
+                    "Ready to Focus",
+                    0f,
+                )
             }
         }
 
-    val isSessionActive = isSessionRunning || isSessionPaused
+    val ringProgress = if (canResume) progressFraction else 1f
     val completedCount = stats?.sessionCount ?: 0
     val totalMinutes = stats?.totalMinutes?.toInt() ?: 0
 
     val primaryResolved = GlanceTheme.colors.primary.getColor(context)
     val surfaceVariantResolved = GlanceTheme.colors.surfaceVariant.getColor(context)
 
-    // Graduated degradation resizing hierarchy:
-    // 1) Full Mode (Buttons + Circle + Time + Status): width >= 195.dp && height >= 85.dp
-    // 2) Medium Mode (Circle + Time + Status, no buttons): width >= 110.dp && height >= 65.dp
-    // 3) Minimal Icon Mode (Pure Circle): tiny sizes (1x1 or very small cells)
-    val showButtons = size.width >= 195.dp && size.height >= 85.dp
+    val showButtons = size.width >= 280.dp && size.height >= 110.dp
     val showTimeText = size.width >= 110.dp && size.height >= 65.dp
 
     // Dynamic typography scaling as widget gets smaller
@@ -273,7 +336,8 @@ private fun PomodoroWidgetContent(
     // Dynamic ring sizing (gets smaller as widget resizes)
     val ringSize: Dp =
         when {
-            !showTimeText -> (minOf(size.width.value, size.height.value) * 0.72f).dp.coerceIn(36.dp, 80.dp)
+            !showTimeText ->
+                (minOf(size.width.value - 20, size.height.value - 14) * 0.72f).dp.coerceIn(1.dp, 80.dp)
             size.width >= 250.dp && size.height >= 120.dp -> 58.dp
             size.width >= 180.dp && size.height >= 85.dp -> 46.dp
             size.height >= 90.dp -> 42.dp
@@ -339,7 +403,7 @@ private fun PomodoroWidgetContent(
                 .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         // Tag always anchored in the top-right corner
-        if (size.width >= 130.dp && size.height >= 55.dp) {
+        if (size.width >= 130.dp && size.height >= 110.dp) {
             Box(
                 modifier = GlanceModifier.fillMaxWidth(),
                 contentAlignment = Alignment.TopEnd,
@@ -381,7 +445,7 @@ private fun PomodoroWidgetContent(
                         contentAlignment = Alignment.Center,
                     ) {
                         PomodoroRing(
-                            progress = if (isSessionActive) progressFraction else 1f,
+                            progress = ringProgress,
                             primaryColor = primaryResolved,
                             trackColor = surfaceVariantResolved,
                             modifier = GlanceModifier.fillMaxSize(),
@@ -418,15 +482,10 @@ private fun PomodoroWidgetContent(
                             maxLines = 1,
                         )
                         Spacer(modifier = GlanceModifier.height(1.dp))
-                        Text(
-                            text = timeDisplay,
-                            style =
-                                TextStyle(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = timerFontSize,
-                                    color = GlanceTheme.colors.onSurface,
-                                ),
-                            maxLines = 1,
+                        PomodoroWidgetTimer(
+                            timeDisplay = timeDisplay,
+                            targetEndTimeMillis = activeSession?.targetEndTimeMillis.takeIf { isSessionRunning },
+                            fontSize = timerFontSize,
                         )
                     }
                 }
@@ -451,7 +510,7 @@ private fun PomodoroWidgetContent(
                                     if (isSessionRunning) GlanceTheme.colors.secondaryContainer
                                     else GlanceTheme.colors.primary
                                 )
-                                .clickable(startFocusAction)
+                                .clickable(timerAction)
                                 .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -473,7 +532,7 @@ private fun PomodoroWidgetContent(
                             )
                             Spacer(modifier = GlanceModifier.width(3.dp))
                             Text(
-                                text = if (isSessionRunning) "Resume" else "Start Focus",
+                                text = timerLabel,
                                 style =
                                     TextStyle(
                                         fontWeight = FontWeight.Bold,
@@ -568,11 +627,11 @@ private fun PomodoroWidgetContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        modifier = GlanceModifier.size(ringSize).clickable(startFocusAction),
+                        modifier = GlanceModifier.size(ringSize).clickable(timerAction),
                         contentAlignment = Alignment.Center,
                     ) {
                         PomodoroRing(
-                            progress = if (isSessionActive) progressFraction else 1f,
+                            progress = ringProgress,
                             primaryColor = primaryResolved,
                             trackColor = surfaceVariantResolved,
                             modifier = GlanceModifier.fillMaxSize(),
@@ -608,15 +667,10 @@ private fun PomodoroWidgetContent(
                                 ),
                             maxLines = 1,
                         )
-                        Text(
-                            text = timeDisplay,
-                            style =
-                                TextStyle(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = timerFontSize,
-                                    color = GlanceTheme.colors.onSurface,
-                                ),
-                            maxLines = 1,
+                        PomodoroWidgetTimer(
+                            timeDisplay = timeDisplay,
+                            targetEndTimeMillis = activeSession?.targetEndTimeMillis.takeIf { isSessionRunning },
+                            fontSize = timerFontSize,
                         )
                     }
                 }
@@ -630,11 +684,11 @@ private fun PomodoroWidgetContent(
                     Spacer(modifier = GlanceModifier.height(4.dp))
 
                     Box(
-                        modifier = GlanceModifier.size(ringSize).clickable(startFocusAction),
+                        modifier = GlanceModifier.size(ringSize).clickable(timerAction),
                         contentAlignment = Alignment.Center,
                     ) {
                         PomodoroRing(
-                            progress = if (isSessionActive) progressFraction else 1f,
+                            progress = ringProgress,
                             primaryColor = primaryResolved,
                             trackColor = surfaceVariantResolved,
                             modifier = GlanceModifier.fillMaxSize(),
@@ -654,15 +708,10 @@ private fun PomodoroWidgetContent(
 
                     Spacer(modifier = GlanceModifier.height(2.dp))
 
-                    Text(
-                        text = timeDisplay,
-                        style =
-                            TextStyle(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = timerFontSize,
-                                color = GlanceTheme.colors.onSurface,
-                            ),
-                        maxLines = 1,
+                    PomodoroWidgetTimer(
+                        timeDisplay = timeDisplay,
+                        targetEndTimeMillis = activeSession?.targetEndTimeMillis.takeIf { isSessionRunning },
+                        fontSize = timerFontSize,
                     )
 
                     if (size.height >= 100.dp) {
@@ -685,7 +734,7 @@ private fun PomodoroWidgetContent(
         } else {
             // Minimal Mode: Text disappears, pure countdown circle with icon
             Box(
-                modifier = GlanceModifier.fillMaxSize().clickable(startFocusAction),
+                modifier = GlanceModifier.fillMaxSize().clickable(timerAction),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -693,7 +742,7 @@ private fun PomodoroWidgetContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     PomodoroRing(
-                        progress = if (isSessionActive) progressFraction else 1f,
+                        progress = ringProgress,
                         primaryColor = primaryResolved,
                         trackColor = surfaceVariantResolved,
                         modifier = GlanceModifier.fillMaxSize(),

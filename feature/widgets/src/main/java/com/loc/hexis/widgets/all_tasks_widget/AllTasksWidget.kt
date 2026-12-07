@@ -197,7 +197,13 @@ private fun Content(
             modifier = GlanceModifier.padding(horizontal = 8.dp).fillMaxSize(),
             horizontalAlignment = Alignment.Start,
         ) {
-            items(tasks.entries.toList(), itemId = { it.key.id }) { taskGroup ->
+            items(
+                tasks.mapValues { (_, tasks) -> tasks.filterNot { it.status } }
+                    .filterValues { it.isNotEmpty() }
+                    .entries
+                    .toList(),
+                itemId = { it.key.id },
+            ) { taskGroup ->
                 Column {
                     Text(
                         text = taskGroup.key.name,
@@ -241,7 +247,6 @@ private fun Content(
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                         .clickable {
                                             onUpdateTaskStatus(task)
-                                            onUpdateWidget()
                                         }
                             ) {
                                 Text(

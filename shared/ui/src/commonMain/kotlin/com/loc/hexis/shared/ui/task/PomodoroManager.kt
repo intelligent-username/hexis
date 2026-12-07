@@ -1,3 +1,6 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 package com.loc.hexis.shared.ui.task
 
@@ -6,6 +9,7 @@ import com.loc.hexis.core.interfaces.ActivePomodoroSessionData
 import com.loc.hexis.core.interfaces.PomodoroAlarm
 import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.interfaces.VibratorUtil
+import com.loc.hexis.core.interfaces.WidgetRefresher
 import com.loc.hexis.core.now
 import com.loc.hexis.core.tasks.PomodoroRepo
 import com.loc.hexis.core.tasks.PomodoroSession
@@ -25,10 +29,11 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDateTime
 import org.koin.core.annotation.Provided
 import org.koin.core.annotation.Single
-import com.loc.hexis.core.interfaces.WidgetRefresher
 
 enum class PomodoroPhase {
     FOCUS,
@@ -63,10 +68,13 @@ class PomodoroManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(ActivePomodoroState())
     val state: StateFlow<ActivePomodoroState> = _state.asStateFlow()
+    private val actionMutex = Mutex()
 
-    init {
+    private val initialized =
         scope.launch {
-            val loadedSettings = settingsDatastore.getPomodoroSettings().first()
+            val loadedSettings =
+                settingsDatastore.getPomodoroSettings().first().takeIf { it.isValid }
+                    ?: PomodoroSettings()
             _state.update {
                 it.copy(
                     settings = loadedSettings,
@@ -78,6 +86,7 @@ class PomodoroManager(
             startTickerLoop()
         }
 
+    init {
         repo
             .getTodayStatsFlow()
             .onEach { stats -> _state.update { it.copy(todayStats = stats) } }
@@ -89,13 +98,27 @@ class PomodoroManager(
         val restoredPhase =
             runCatching { PomodoroPhase.valueOf(activeData.phase) }
                 .getOrDefault(PomodoroPhase.FOCUS)
+        _state.update {
+            it.copy(
+                cyclesCompleted = activeData.cyclesCompleted,
+                currentSessionInBatch = activeData.currentSessionInBatch.coerceAtLeast(1),
+                linkedHabitId = activeData.linkedHabitId,
+            )
+        }
+        val settings = _state.value.settings
+        val fallbackMinutes =
+            when (restoredPhase) {
+                PomodoroPhase.FOCUS -> settings.focusMinutes
+                PomodoroPhase.SHORT_BREAK -> settings.shortBreakMinutes
+                PomodoroPhase.LONG_BREAK -> settings.longBreakMinutes
+            }
+        val totalDuration =
+            activeData.totalDurationSeconds.takeIf { it in 1..86400 }
+                ?: (fallbackMinutes * 60).toInt()
 
         if (activeData.isPaused) {
-            val totalDuration =
-                if (activeData.totalDurationSeconds > 0) activeData.totalDurationSeconds
-                else (activeData.focusMinutes * 60).toInt()
             val remaining =
-                if (activeData.pausedSecondsRemaining > 0) activeData.pausedSecondsRemaining
+                if (activeData.totalDurationSeconds > 0) activeData.pausedSecondsRemaining.coerceIn(0, totalDuration)
                 else totalDuration
             _state.update {
                 it.copy(
@@ -105,7 +128,7 @@ class PomodoroManager(
                     durationSeconds = totalDuration,
                     secondsRemaining = remaining,
                     currentSessionId =
-                        if (restoredPhase == PomodoroPhase.FOCUS) activeData.sessionId else null,
+                        activeData.sessionId.takeIf { restoredPhase == PomodoroPhase.FOCUS && it > 0 },
                     sessionStartTimeMillis = null,
                     linkedHabitId = activeData.linkedHabitId,
                 )
@@ -115,93 +138,39 @@ class PomodoroManager(
 
         val nowMs = Clock.System.now().toEpochMilliseconds()
 
-        if (nowMs >= activeData.targetEndTimeMillis) {
-            if (restoredPhase == PomodoroPhase.FOCUS && activeData.sessionId > 0) {
-                finalizeCompletedSession(
-                    sessionId = activeData.sessionId,
-                    focusMinutes = activeData.focusMinutes,
-                    linkedHabitId = activeData.linkedHabitId,
-                )
-            }
-            settingsDatastore.clearActivePomodoroSessionData()
-            refreshTodayStats()
-
-            val currentSettings = _state.value.settings
-            if (restoredPhase == PomodoroPhase.FOCUS) {
-                val nextCycles = _state.value.cyclesCompleted + 1
-                val isLongBreak =
-                    currentSettings.longBreakInterval > 0 &&
-                        _state.value.currentSessionInBatch >= currentSettings.longBreakInterval
-                val nextPhase =
-                    if (isLongBreak) PomodoroPhase.LONG_BREAK else PomodoroPhase.SHORT_BREAK
-                val nextDuration =
-                    if (isLongBreak) (currentSettings.longBreakMinutes * 60).toInt()
-                    else (currentSettings.shortBreakMinutes * 60).toInt()
-                _state.update {
-                    it.copy(
-                        phase = nextPhase,
-                        isRunning = false,
-                        targetEndTimeMillis = null,
-                        durationSeconds = nextDuration,
-                        secondsRemaining = nextDuration,
-                        cyclesCompleted = nextCycles,
-                        currentSessionInBatch = if (isLongBreak) 1 else it.currentSessionInBatch + 1,
-                        currentSessionId = null,
-                        sessionStartTimeMillis = null,
-                    )
-                }
-            } else {
-                val focusSec = (currentSettings.focusMinutes * 60).toInt()
-                val resetCycles =
-                    if (restoredPhase == PomodoroPhase.LONG_BREAK) 0
-                    else _state.value.cyclesCompleted
-                _state.update {
-                    it.copy(
-                        phase = PomodoroPhase.FOCUS,
-                        isRunning = false,
-                        targetEndTimeMillis = null,
-                        durationSeconds = focusSec,
-                        secondsRemaining = focusSec,
-                        cyclesCompleted = resetCycles,
-                        currentSessionId = null,
-                        sessionStartTimeMillis = null,
-                    )
-                }
-            }
-        } else {
-            val totalDuration =
-                if (activeData.totalDurationSeconds > 0) activeData.totalDurationSeconds
-                else (activeData.focusMinutes * 60).toInt()
-            val remaining = max(0, ((activeData.targetEndTimeMillis - nowMs) / 1000).toInt())
-            _state.update {
-                it.copy(
-                    phase = restoredPhase,
-                    isRunning = true,
-                    targetEndTimeMillis = activeData.targetEndTimeMillis,
-                    durationSeconds = totalDuration,
-                    secondsRemaining = remaining,
-                    currentSessionId =
-                        if (restoredPhase == PomodoroPhase.FOCUS) activeData.sessionId else null,
-                    sessionStartTimeMillis = nowMs,
-                    linkedHabitId = activeData.linkedHabitId,
-                )
-            }
-            pomodoroAlarm.schedule(activeData.targetEndTimeMillis)
+        val remaining =
+            ((activeData.targetEndTimeMillis - nowMs + 999) / 1000).coerceIn(0, totalDuration.toLong()).toInt()
+        _state.update {
+            it.copy(
+                phase = restoredPhase,
+                isRunning = true,
+                targetEndTimeMillis = activeData.targetEndTimeMillis,
+                durationSeconds = totalDuration,
+                secondsRemaining = remaining,
+                currentSessionId =
+                    activeData.sessionId.takeIf { restoredPhase == PomodoroPhase.FOCUS && it > 0 },
+                sessionStartTimeMillis = nowMs,
+                linkedHabitId = activeData.linkedHabitId,
+            )
         }
+        if (nowMs >= activeData.targetEndTimeMillis) completePhase()
+        else pomodoroAlarm.schedule(activeData.targetEndTimeMillis)
     }
 
     private fun startTickerLoop() {
         scope.launch {
             while (true) {
                 delay(1000L)
-                val currentState = _state.value
-                if (currentState.isRunning && currentState.targetEndTimeMillis != null) {
-                    val nowMs = Clock.System.now().toEpochMilliseconds()
-                    val remaining =
-                        max(0, ((currentState.targetEndTimeMillis - nowMs) / 1000).toInt())
-                    _state.update { it.copy(secondsRemaining = remaining) }
-                    if (nowMs >= currentState.targetEndTimeMillis) {
-                        onPhaseComplete()
+                actionMutex.withLock {
+                    val currentState = _state.value
+                    if (currentState.isRunning && currentState.targetEndTimeMillis != null) {
+                        val nowMs = Clock.System.now().toEpochMilliseconds()
+                        val remaining =
+                            max(0, ((currentState.targetEndTimeMillis - nowMs + 999) / 1000).toInt())
+                        _state.update { it.copy(secondsRemaining = remaining) }
+                        if (nowMs >= currentState.targetEndTimeMillis) {
+                            completePhase()
+                        }
                     }
                 }
             }
@@ -209,116 +178,31 @@ class PomodoroManager(
     }
 
     fun setLinkedHabit(linkedHabitId: Long?) {
-        _state.update { it.copy(linkedHabitId = linkedHabitId) }
-        scope.launch {
-            val activeData = settingsDatastore.getActivePomodoroSessionData().first()
-            if (activeData != null) {
-                settingsDatastore.setActivePomodoroSessionData(
-                    activeData.copy(linkedHabitId = linkedHabitId)
-                )
-            }
-        }
-    }
-
-    fun startOrResume(linkedHabitId: Long? = null) {
-        if (_state.value.phase != PomodoroPhase.FOCUS) {
-            resumeSession(linkedHabitId)
-        } else if (_state.value.currentSessionId == null) {
-            startSession(linkedHabitId)
-        } else {
-            resumeSession(linkedHabitId)
-        }
-    }
-
-    fun startSession(linkedHabitId: Long? = null) {
-        scope.launch {
-            savePartialSessionIfActive(closeSession = true)
-            val nw = LocalDateTime.now()
-            val nowMs = Clock.System.now().toEpochMilliseconds()
-            val currentSettings = _state.value.settings
-            val durationSec = (currentSettings.focusMinutes * 60).toInt()
-            val targetEndMs = nowMs + durationSec * 1000L
-
-            val newSessionId =
-                repo.insertSession(
-                    PomodoroSession(
-                        goalDurationMinutes = currentSettings.focusMinutes,
-                        timeStarted = nw,
-                        linkedHabitId = linkedHabitId,
-                    )
-                )
-
-            settingsDatastore.setActivePomodoroSessionData(
-                ActivePomodoroSessionData(
-                    sessionId = newSessionId,
-                    startTimeIso = nw.toString(),
-                    targetEndTimeMillis = targetEndMs,
-                    focusMinutes = currentSettings.focusMinutes,
-                    linkedHabitId = linkedHabitId,
-                    phase = PomodoroPhase.FOCUS.name,
-                    isPaused = false,
-                    pausedSecondsRemaining = durationSec,
-                    totalDurationSeconds = durationSec,
-                )
-            )
-
-            _state.update {
-                it.copy(
-                    phase = PomodoroPhase.FOCUS,
-                    isRunning = true,
-                    targetEndTimeMillis = targetEndMs,
-                    durationSeconds = durationSec,
-                    secondsRemaining = durationSec,
-                    currentSessionId = newSessionId,
-                    sessionStartTimeMillis = nowMs,
-                    linkedHabitId = linkedHabitId,
-                )
-            }
-
-            pomodoroAlarm.schedule(targetEndMs)
-            widgetRefresher?.refreshPomodoroWidgets()
+        launchAction {
+            _state.update { it.copy(linkedHabitId = linkedHabitId) }
+            persistTimerState()
         }
     }
 
     fun pauseSession() {
-        pomodoroAlarm.cancel()
-        scope.launch {
-            savePartialSessionIfActive(closeSession = false)
-            val currentState = _state.value
-            val currentSessionId = currentState.currentSessionId
-            if (currentSessionId != null && currentState.phase == PomodoroPhase.FOCUS) {
-                val now = LocalDateTime.now()
-                settingsDatastore.setActivePomodoroSessionData(
-                    ActivePomodoroSessionData(
-                        sessionId = currentSessionId,
-                        startTimeIso = now.toString(),
-                        targetEndTimeMillis = 0L,
-                        focusMinutes = currentState.settings.focusMinutes,
-                        linkedHabitId = currentState.linkedHabitId,
-                        phase = currentState.phase.name,
-                        isPaused = true,
-                        pausedSecondsRemaining = currentState.secondsRemaining,
-                        totalDurationSeconds = currentState.durationSeconds,
-                    )
-                )
-            } else if (currentState.phase != PomodoroPhase.FOCUS) {
-                val now = LocalDateTime.now()
-                settingsDatastore.setActivePomodoroSessionData(
-                    ActivePomodoroSessionData(
-                        sessionId = 0L,
-                        startTimeIso = now.toString(),
-                        targetEndTimeMillis = 0L,
-                        focusMinutes = 0f,
-                        linkedHabitId = currentState.linkedHabitId,
-                        phase = currentState.phase.name,
-                        isPaused = true,
-                        pausedSecondsRemaining = currentState.secondsRemaining,
-                        totalDurationSeconds = currentState.durationSeconds,
-                    )
-                )
-            } else {
-                settingsDatastore.clearActivePomodoroSessionData()
+        launchAction {
+            val before = _state.value
+            if (!before.isRunning) return@launchAction
+            if (Clock.System.now().toEpochMilliseconds() >= (before.targetEndTimeMillis ?: Long.MAX_VALUE)) {
+                completePhase()
+                return@launchAction
             }
+            pomodoroAlarm.cancel()
+            val remaining =
+                before.targetEndTimeMillis?.let {
+                    ((it - Clock.System.now().toEpochMilliseconds() + 999) / 1000)
+                        .toInt().coerceIn(0, before.durationSeconds)
+                } ?: before.secondsRemaining
+            _state.update {
+                it.copy(isRunning = false, targetEndTimeMillis = null, secondsRemaining = remaining)
+            }
+            savePartialSessionIfActive(closeSession = false)
+            persistTimerState()
             refreshTodayStats()
             _state.update {
                 it.copy(
@@ -331,9 +215,10 @@ class PomodoroManager(
         }
     }
 
-    fun resumeSession(linkedHabitId: Long? = null) {
-        scope.launch {
+    fun startOrResume(linkedHabitId: Long? = null) {
+        launchAction {
             val currentState = _state.value
+            if (currentState.isRunning) return@launchAction
             val nowMs = Clock.System.now().toEpochMilliseconds()
             val targetEndMs = nowMs + currentState.secondsRemaining * 1000L
 
@@ -344,28 +229,12 @@ class PomodoroManager(
                 sessionId =
                     repo.insertSession(
                         PomodoroSession(
-                            goalDurationMinutes = currentState.settings.focusMinutes,
+                            goalDurationMinutes = currentState.durationSeconds / 60f,
                             timeStarted = nw,
                             linkedHabitId = linkedHabitId ?: currentState.linkedHabitId,
                         )
                     )
             }
-
-            settingsDatastore.setActivePomodoroSessionData(
-                ActivePomodoroSessionData(
-                    sessionId = sessionId ?: 0L,
-                    startTimeIso = nw.toString(),
-                    targetEndTimeMillis = targetEndMs,
-                    focusMinutes =
-                        if (currentState.phase == PomodoroPhase.FOCUS) currentState.settings.focusMinutes
-                        else 0f,
-                    linkedHabitId = linkedHabitId ?: currentState.linkedHabitId,
-                    phase = currentState.phase.name,
-                    isPaused = false,
-                    pausedSecondsRemaining = currentState.secondsRemaining,
-                    totalDurationSeconds = currentState.durationSeconds,
-                )
-            )
 
             _state.update {
                 it.copy(
@@ -377,39 +246,41 @@ class PomodoroManager(
                 )
             }
 
+            persistTimerState()
             pomodoroAlarm.schedule(targetEndMs)
             widgetRefresher?.refreshPomodoroWidgets()
         }
     }
 
-    fun onAlarmFired() {
-        scope.launch {
+    suspend fun onAlarmFired() {
+        initialized.join()
+        actionMutex.withLock {
             val currentState = _state.value
-            if (currentState.isRunning) {
-                onPhaseComplete()
-            } else {
-                restoreAndSyncActiveSession()
+            if (
+                currentState.isRunning &&
+                    Clock.System.now().toEpochMilliseconds() >=
+                        (currentState.targetEndTimeMillis ?: Long.MAX_VALUE)
+            ) {
+                completePhase()
             }
         }
     }
 
-    fun onPhaseComplete() {
-        pomodoroAlarm.cancel()
+    private suspend fun completePhase() {
         val currentState = _state.value
+        if (!currentState.isRunning) return
+        pomodoroAlarm.cancel()
         vibrator.buzz()
 
         if (currentState.phase == PomodoroPhase.FOCUS) {
             val sessionId = currentState.currentSessionId
-            val focusMins = currentState.settings.focusMinutes
+            val focusMins = currentState.durationSeconds / 60f
             val linkedHabit = currentState.linkedHabitId
 
-            scope.launch {
-                if (sessionId != null) {
-                    finalizeCompletedSession(sessionId, focusMins, linkedHabit)
-                }
-                settingsDatastore.clearActivePomodoroSessionData()
-                refreshTodayStats()
+            if (sessionId != null) {
+                finalizeCompletedSession(sessionId, focusMins, linkedHabit)
             }
+            refreshTodayStats()
 
             val nextCycles = currentState.cyclesCompleted + 1
             val nextBatchCount: Int
@@ -460,6 +331,8 @@ class PomodoroManager(
                 )
             }
         }
+        persistTimerState()
+        widgetRefresher?.refreshPomodoroWidgets()
     }
 
     private suspend fun finalizeCompletedSession(
@@ -488,10 +361,9 @@ class PomodoroManager(
     }
 
     fun resetTimer() {
-        pomodoroAlarm.cancel()
-        scope.launch {
+        launchAction {
+            pomodoroAlarm.cancel()
             savePartialSessionIfActive(closeSession = true)
-            settingsDatastore.clearActivePomodoroSessionData()
             refreshTodayStats()
             val currentSettings = _state.value.settings
             val durationSec =
@@ -510,14 +382,15 @@ class PomodoroManager(
                     sessionStartTimeMillis = null,
                 )
             }
+            persistTimerState()
             widgetRefresher?.refreshPomodoroWidgets()
         }
     }
 
     fun skipBreak() {
-        pomodoroAlarm.cancel()
-        scope.launch {
-            settingsDatastore.clearActivePomodoroSessionData()
+        launchAction {
+            if (_state.value.phase == PomodoroPhase.FOCUS) return@launchAction
+            pomodoroAlarm.cancel()
             val focusSec = (_state.value.settings.focusMinutes * 60).toInt()
             _state.update {
                 it.copy(
@@ -528,8 +401,11 @@ class PomodoroManager(
                     secondsRemaining = focusSec,
                     currentSessionId = null,
                     sessionStartTimeMillis = null,
+                    cyclesCompleted =
+                        if (it.phase == PomodoroPhase.LONG_BREAK) 0 else it.cyclesCompleted,
                 )
             }
+            persistTimerState()
             widgetRefresher?.refreshPomodoroWidgets()
         }
     }
@@ -564,20 +440,62 @@ class PomodoroManager(
     }
 
     fun applyPomodoroSettings(newSettings: PomodoroSettings) {
-        scope.launch {
+        if (!newSettings.isValid) return
+        launchAction {
             settingsDatastore.setPomodoroSettings(newSettings)
             val isFocus = _state.value.phase == PomodoroPhase.FOCUS
-            val isRunning = _state.value.isRunning
+            val isIdle =
+                !_state.value.isRunning && _state.value.currentSessionId == null &&
+                    _state.value.secondsRemaining == _state.value.durationSeconds
             val focusSec = (newSettings.focusMinutes * 60).toInt()
             _state.update {
                 it.copy(
                     settings = newSettings,
-                    durationSeconds = if (!isRunning && isFocus) focusSec else it.durationSeconds,
-                    secondsRemaining = if (!isRunning && isFocus) focusSec else it.secondsRemaining,
+                    durationSeconds = if (isIdle && isFocus) focusSec else it.durationSeconds,
+                    secondsRemaining = if (isIdle && isFocus) focusSec else it.secondsRemaining,
                 )
             }
+            persistTimerState()
             widgetRefresher?.refreshPomodoroWidgets()
         }
+    }
+
+    fun updateHistorySettings(streak: Boolean? = null, total: Boolean? = null) {
+        launchAction {
+            val current = settingsDatastore.getPomodoroSettings().first()
+            val updated =
+                current.copy(
+                    countIncompleteTowardsStreak = streak ?: current.countIncompleteTowardsStreak,
+                    countIncompleteTowardsTotal = total ?: current.countIncompleteTowardsTotal,
+                )
+            settingsDatastore.setPomodoroSettings(updated)
+            _state.update { it.copy(settings = updated) }
+        }
+    }
+
+    private fun launchAction(action: suspend () -> Unit) =
+        scope.launch {
+            initialized.join()
+            actionMutex.withLock { action() }
+        }
+
+    private suspend fun persistTimerState() {
+        val current = _state.value
+        settingsDatastore.setActivePomodoroSessionData(
+            ActivePomodoroSessionData(
+                sessionId = current.currentSessionId ?: 0L,
+                startTimeIso = LocalDateTime.now().toString(),
+                targetEndTimeMillis = current.targetEndTimeMillis ?: 0L,
+                focusMinutes = if (current.phase == PomodoroPhase.FOCUS) current.durationSeconds / 60f else 0f,
+                linkedHabitId = current.linkedHabitId,
+                phase = current.phase.name,
+                isPaused = !current.isRunning,
+                pausedSecondsRemaining = current.secondsRemaining,
+                totalDurationSeconds = current.durationSeconds,
+                cyclesCompleted = current.cyclesCompleted,
+                currentSessionInBatch = current.currentSessionInBatch,
+            )
+        )
     }
 
     private suspend fun refreshTodayStats() {

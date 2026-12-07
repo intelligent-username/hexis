@@ -1,4 +1,8 @@
 ﻿
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.core.data.datastore
 
 import androidx.datastore.core.DataStore
@@ -24,7 +28,8 @@ import org.koin.core.annotation.Single
 class SettingsDatastoreImpl(private val datastore: DataStore<Preferences>) : SettingsDatastore {
 
     override suspend fun applyBackupSettings(settings: BackupSettings) {
-        val pomodoroJson = settings.pomodoroSettings?.let { Json.encodeToString(it) }
+        val pomodoroJson =
+            settings.pomodoroSettings?.takeIf { it.isValid }?.let { Json.encodeToString(it) }
         datastore.edit { prefs ->
             val merged =
                 settings.mergedWith(
@@ -191,10 +196,14 @@ class SettingsDatastoreImpl(private val datastore: DataStore<Preferences>) : Set
 
     override fun getPomodoroSettings(): Flow<PomodoroSettings> =
         datastore.data.map { prefs ->
-            prefs[pomodoroSettingsKey]?.let { Json.decodeFromString(it) } ?: PomodoroSettings()
+            prefs[pomodoroSettingsKey]?.let { raw ->
+                runCatching { Json.decodeFromString<PomodoroSettings>(raw) }
+                    .getOrNull()?.takeIf { it.isValid }
+            } ?: PomodoroSettings()
         }
 
     override suspend fun setPomodoroSettings(settings: PomodoroSettings) {
+        require(settings.isValid) { "Invalid Pomodoro duration or long-break interval" }
         datastore.edit { prefs -> prefs[pomodoroSettingsKey] = Json.encodeToString(settings) }
     }
 

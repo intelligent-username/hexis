@@ -53,6 +53,7 @@ import com.loc.hexis.core.data.AppIntents
 import com.loc.hexis.core.habits.Habit
 import com.loc.hexis.core.habits.HabitRepo
 import com.loc.hexis.core.habits.HabitWithAnalytics
+import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.interfaces.WidgetActions
 import com.loc.hexis.core.now
@@ -75,13 +76,16 @@ class HabitStreakWidget : GlanceAppWidget(), KoinComponent {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = get<HabitRepo>()
         val themeDatastore = get<ThemeDatastore>()
+        val settingsDatastore = get<SettingsDatastore>()
 
         provideContent {
             val scope = rememberCoroutineScope()
             val size = LocalSize.current
 
             val habitsWithAnalytics by repo.getHabitsWithAnalytics().collectAsState(emptyList())
-            val sortedData = habitsWithAnalytics.sortedBy { it.habit.index }
+            val archivedIds by settingsDatastore.getArchivedHabitIds().collectAsState(emptySet())
+            val sortedData =
+                habitsWithAnalytics.filter { it.habit.id !in archivedIds }.sortedBy { it.habit.index }
 
             val state = currentState<Preferences>()
             val habitId = state[habitIdKey] ?: sortedData.firstOrNull()?.habit?.id ?: 0

@@ -1,4 +1,8 @@
 
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.tasks.data.repository
 
 import com.loc.hexis.core.now
@@ -114,4 +118,9 @@ class PomodoroRepository(private val pomodoroDao: PomodoroDao) : PomodoroRepo {
     override suspend fun getAllSessions(): List<PomodoroSession> {
         return withContext(Dispatchers.IO) { pomodoroDao.getAll().map { it.toPomodoroSession() } }
     }
+
+    override fun getSessionsFlow(): Flow<List<PomodoroSession>> =
+        pomodoroDao.getAllFlow()
+            .map { entities -> entities.map { it.toPomodoroSession() } }
+            .flowOn(Dispatchers.IO)
 }

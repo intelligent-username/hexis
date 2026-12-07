@@ -5,6 +5,7 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import com.loc.hexis.core.note.NoteType
 import com.loc.hexis.core.theme.Theme
 import com.loc.hexis.shared.ui.note.getContentPreview
 import com.loc.hexis.shared.ui.theme.HexisTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,7 +92,13 @@ class SingleNoteWidgetConfigActivity : ComponentActivity(), KoinComponent {
                     prefs[noteIdPrefKey] = noteId
                 }
                 SingleNoteWidget().update(applicationContext, glanceId)
-            } catch (_: Exception) {}
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SingleNoteWidgetConfig", "Failed to configure widget", e)
+                withContext(Dispatchers.Main) { finish() }
+                return@launch
+            }
 
             withContext(Dispatchers.Main) {
                 val resultValue =

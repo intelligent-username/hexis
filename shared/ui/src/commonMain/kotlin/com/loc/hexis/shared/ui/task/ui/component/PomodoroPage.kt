@@ -1,4 +1,8 @@
 
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.task.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
@@ -63,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.loc.hexis.core.habits.HabitRepo
 import com.loc.hexis.core.interfaces.ThemeDatastore
-import com.loc.hexis.core.tasks.PomodoroSettings
 import com.loc.hexis.shared.ui.app.FullScreenMode
 import com.loc.hexis.shared.ui.app.KeepScreenOn
 import com.loc.hexis.shared.ui.app.SystemBackHandler
@@ -125,6 +128,10 @@ fun PomodoroPage(
     var shortBreakText by remember { mutableStateOf("") }
     var longBreakText by remember { mutableStateOf("") }
     var intervalText by remember { mutableStateOf("") }
+    var showValidation by remember { mutableStateOf(false) }
+
+    fun validDuration(text: String): Boolean =
+        text.toFloatOrNull()?.let { it.isFinite() && it in (1f / 60f)..1440f } == true
 
     var currentHabitId by
         remember(linkedHabitId, pomodoroState.linkedHabitId) {
@@ -148,12 +155,17 @@ fun PomodoroPage(
 
     fun applyPomodoroSettings() {
         val currentSettings = pomodoroManager.state.value.settings
+        showValidation = true
+        if (
+            !validDuration(focusText) || !validDuration(shortBreakText) ||
+                !validDuration(longBreakText) || (intervalText.toIntOrNull() ?: -1) !in 0..100
+        ) return
         val ns =
-            PomodoroSettings(
-                focusMinutes = focusText.toFloatOrNull() ?: currentSettings.focusMinutes,
-                shortBreakMinutes = shortBreakText.toFloatOrNull() ?: currentSettings.shortBreakMinutes,
-                longBreakMinutes = longBreakText.toFloatOrNull() ?: currentSettings.longBreakMinutes,
-                longBreakInterval = intervalText.toIntOrNull() ?: currentSettings.longBreakInterval,
+            currentSettings.copy(
+                focusMinutes = focusText.toFloat(),
+                shortBreakMinutes = shortBreakText.toFloat(),
+                longBreakMinutes = longBreakText.toFloat(),
+                longBreakInterval = intervalText.toInt(),
             )
         pomodoroManager.applyPomodoroSettings(ns)
         if (ns != currentSettings) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -183,6 +195,7 @@ fun PomodoroPage(
 
     LaunchedEffect(showSettings) {
         if (showSettings) {
+            showValidation = false
             focusText = formatMinutes(settings.focusMinutes)
             shortBreakText = formatMinutes(settings.shortBreakMinutes)
             longBreakText = formatMinutes(settings.longBreakMinutes)
@@ -521,17 +534,32 @@ fun PomodoroPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
             ) {
-                item { SettingsField("Work", focusText, { focusText = it }, "min") }
                 item {
-                    SettingsField("Short break", shortBreakText, { shortBreakText = it }, "min")
+                    SettingsField(
+                        "Work", focusText, { focusText = it }, "min",
+                        isError = showValidation && !validDuration(focusText),
+                    )
                 }
-                item { SettingsField("Long break", longBreakText, { longBreakText = it }, "min") }
+                item {
+                    SettingsField(
+                        "Short break", shortBreakText, { shortBreakText = it }, "min",
+                        isError = showValidation && !validDuration(shortBreakText),
+                    )
+                }
+                item {
+                    SettingsField(
+                        "Long break", longBreakText, { longBreakText = it }, "min",
+                        isError = showValidation && !validDuration(longBreakText),
+                    )
+                }
                 item {
                     SettingsField(
                         "Long break every",
                         intervalText,
                         { intervalText = it },
                         "focuses",
+                        isError = showValidation && (intervalText.toIntOrNull() ?: -1) !in 0..100,
+                        errorText = "Enter 0–100 (0 disables long breaks)",
                     )
                 }
 
@@ -581,22 +609,35 @@ private fun SettingsField(
     value: String,
     onValueChange: (String) -> Unit,
     suffix: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    errorText: String = "Enter 1 second–24 hours in minutes",
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, fontFamily = flexFontRounded(), style = MaterialTheme.typography.bodyMedium)
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.width(100.dp),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.End),
-            suffix = { Text(suffix, style = MaterialTheme.typography.bodySmall) },
-            shape = MaterialTheme.shapes.medium,
-        )
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, fontFamily = flexFontRounded(), style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.width(100.dp),
+                singleLine = true,
+                isError = isError,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.End),
+                suffix = { Text(suffix, style = MaterialTheme.typography.bodySmall) },
+                shape = MaterialTheme.shapes.medium,
+            )
+        }
+        if (isError) {
+            Text(
+                text = errorText,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }

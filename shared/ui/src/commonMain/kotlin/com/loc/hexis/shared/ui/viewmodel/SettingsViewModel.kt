@@ -1,4 +1,8 @@
 
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.shared.ui.viewmodel
 
 import androidx.compose.ui.graphics.toArgb
@@ -40,6 +44,7 @@ import com.loc.hexis.shared.ui.setting.SettingsAction.OnResetBackupState
 import com.loc.hexis.shared.ui.setting.SettingsAction.OnRestore
 import com.loc.hexis.shared.ui.setting.SettingsAction.SetVaultPasswordHash
 import com.loc.hexis.shared.ui.setting.SettingsState
+import com.loc.hexis.shared.ui.task.PomodoroManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +69,7 @@ class SettingsViewModel(
     @Provided private val alarmScheduler: AlarmScheduler,
     @Provided private val changelogManager: ChangelogManager,
     @Provided private val biometricUtils: BiometricUtils,
+    @Provided private val pomodoroManager: PomodoroManager,
 ) : ViewModel() {
     private var observeJob: Job? = null
 
@@ -236,6 +242,12 @@ class SettingsViewModel(
                 is ChangeShowPomodoroPieChart ->
                     settingsDatastore.setShowPomodoroPieChartPref(action.pref)
 
+                is SettingsAction.ChangeCountIncompletePomodoroTowardsStreak ->
+                    pomodoroManager.updateHistorySettings(streak = action.pref)
+
+                is SettingsAction.ChangeCountIncompletePomodoroTowardsTotal ->
+                    pomodoroManager.updateHistorySettings(total = action.pref)
+
                 is ChangeDayCutoffEnabled -> settingsDatastore.setDayCutoffEnabled(action.pref)
 
                 is ChangeDayCutoffHour -> settingsDatastore.setDayCutoffHour(action.hour)
@@ -376,6 +388,18 @@ class SettingsViewModel(
                 settingsDatastore
                     .getShowPomodoroPieChartPref()
                     .onEach { show: Boolean -> _state.update { it.copy(showPomodoroPieChart = show) } }
+                    .launchIn(this)
+
+                settingsDatastore
+                    .getPomodoroSettings()
+                    .onEach { settings ->
+                        _state.update {
+                            it.copy(
+                                countIncompletePomodoroTowardsStreak = settings.countIncompleteTowardsStreak,
+                                countIncompletePomodoroTowardsTotal = settings.countIncompleteTowardsTotal,
+                            )
+                        }
+                    }
                     .launchIn(this)
 
                 settingsDatastore
