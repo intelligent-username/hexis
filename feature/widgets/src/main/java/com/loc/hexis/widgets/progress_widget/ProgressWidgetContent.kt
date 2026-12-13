@@ -1,4 +1,7 @@
-﻿
+﻿/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.progress_widget
 
 import android.os.Build
@@ -24,22 +27,17 @@ import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.loc.hexis.widgets.R
 import com.loc.hexis.core.habits.OverallAnalytics
 import com.loc.hexis.core.habits.PointsTrend
-import com.loc.hexis.core.now
+import com.loc.hexis.widgets.R
 import com.loc.hexis.widgets.WidgetSize
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.minus
 
 @Composable
 @GlanceComposable
@@ -75,12 +73,10 @@ fun ProgressWidgetContent(
         }
 
         Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-            val graphHeightDp = if (size.height < 100.dp) size.height else size.height - 48.dp
+            val graphHeightDp = if (size.height < 100.dp) size.height else size.height - 56.dp
             ProgressLineGraph(
-                dailyData = dailyData(analytics.heatMapData),
-                weeklyData = trend.weeklyPoints.map { it.pointsEarned },
+                weeklyData = trend.weeklyPoints,
                 bestWeek = trend.bestWeekPoints,
-                currentPartial = trend.currentPartialPoints,
                 modifier = GlanceModifier.fillMaxSize(),
                 graphHeight = graphHeightDp,
             )
@@ -190,18 +186,21 @@ private fun PtsHeader(trend: PointsTrend, compact: Boolean) {
                 ),
         )
 
-        Spacer(GlanceModifier.defaultWeight())
-        // streak
-        if (trend.currentStreakWeeks > 0) {
-            Text(
-                text = "streak: ${trend.currentStreakWeeks}w",
-                style =
-                    TextStyle(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                    ),
-            )
+        Box(
+            modifier = GlanceModifier.defaultWeight(),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            if (trend.currentStreakWeeks > 0) {
+                Text(
+                    text = "streak: ${trend.currentStreakWeeks}w",
+                    style =
+                        TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                        ),
+                )
+            }
         }
     }
 }
@@ -233,9 +232,3 @@ private fun StatsFooter(analytics: OverallAnalytics) {
     }
 }
 
-private fun dailyData(heatMapData: Map<LocalDate, Int>, days: Int = 14): List<Int> {
-    val today = LocalDate.now()
-    return (days - 1 downTo 0).map { offset ->
-        heatMapData[today.minus(offset, DateTimeUnit.DAY)] ?: 0
-    }
-}

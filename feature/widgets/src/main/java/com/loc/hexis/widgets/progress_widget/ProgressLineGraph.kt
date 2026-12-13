@@ -1,4 +1,7 @@
-﻿
+﻿/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.progress_widget
 
 import android.graphics.Bitmap
@@ -23,32 +26,28 @@ import androidx.glance.layout.ContentScale
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.unit.ColorProvider
+import com.loc.hexis.core.habits.WeeklyPoints
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Bar+line hybrid chart.
  *
- * @param dailyData 14 daily point values for the trend line
- * @param weeklyData per-week point totals for bar columns (optional, up to 8 bars)
- * @param bestWeek all-time best week, used to scale bars (0 = auto-scale from data)
- * @param currentPartial current partial-week points; if provided, last bar renders as a
- *   semi-transparent "in progress" column
+ * @param weeklyData weekly point totals and week-start dates (up to 8 bars).
+ * @param bestWeek best week, used to scale bars (0 = auto-scale from data).
+ * The last bar is the current, in-progress week. The line connects weekly totals.
  */
 @Composable
 fun ProgressLineGraph(
-    dailyData: List<Int>,
-    weeklyData: List<Int> = emptyList(),
+    weeklyData: List<WeeklyPoints>,
     bestWeek: Int = 0,
-    currentPartial: Int = 0,
     modifier: GlanceModifier = GlanceModifier,
     graphHeight: Dp = 80.dp,
     lineColor: ColorProvider = GlanceTheme.colors.primary,
     surfaceColor: ColorProvider = GlanceTheme.colors.widgetBackground,
 ) {
-    val data = dailyData.takeLast(14)
     val bars = weeklyData.takeLast(8)
-    if (data.size < 2 || bars.size < 2) return
+    if (bars.isEmpty()) return
 
     val context = LocalContext.current
     val size = LocalSize.current
@@ -71,7 +70,7 @@ fun ProgressLineGraph(
     val h = max((graphHeight.value * density * scale).roundToInt(), 60)
 
     val bitmap =
-        remember(data, bars, lineColorInt, currentPartial, bestWeek, w, h) {
+        remember(bars, lineColorInt, surfaceColorInt, bestWeek, w, h) {
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
 
@@ -88,10 +87,10 @@ fun ProgressLineGraph(
             val padL = 8f
             val padR = 8f
             val padT = virtualH * (90f / 400f)
-            val padB = virtualH * (85f / 400f)
+            val padB = max(virtualH * (85f / 400f), 42f)
             val gW = virtualW - padL - padR
             val gH = virtualH - padT - padB
-            val barMax = max(if (bestWeek > 0) bestWeek else bars.maxOrNull() ?: 1, 1)
+            val barMax = max(bestWeek, bars.maxOf { it.pointsEarned }).coerceAtLeast(1)
             val barCount = bars.size
             val totalGap = gW * 0.25f
             val gap = totalGap / (barCount + 1)
@@ -99,18 +98,18 @@ fun ProgressLineGraph(
 
             // Calculate trend line points matching the center top of each weekly bar
             val pts =
-                bars.mapIndexed { i, valPoints ->
+                bars.mapIndexed { i, week ->
                     val x = padL + gap * (i + 1) + barW * i
                     val barCenterX = x + barW / 2f
-                    val frac = (valPoints.toFloat() / barMax).coerceIn(0f, 1f)
+                    val frac = (week.pointsEarned.toFloat() / barMax).coerceIn(0f, 1f)
                     val y = virtualH - padB - frac * gH
                     Offset(barCenterX, y)
                 }
 
             // bars
-            bars.forEachIndexed { i, valPoints ->
-                val isLast = i == barCount - 1 && currentPartial > 0
-                val frac = (valPoints.toFloat() / barMax).coerceIn(0f, 1f)
+            bars.forEachIndexed { i, week ->
+                val isLast = i == barCount - 1
+                val frac = (week.pointsEarned.toFloat() / barMax).coerceIn(0f, 1f)
                 val barH = (frac * gH).coerceAtLeast(4f)
                 val x = padL + gap * (i + 1) + barW * i
                 val top = virtualH - padB - barH
@@ -203,6 +202,21 @@ fun ProgressLineGraph(
             paint.style = Paint.Style.STROKE
             canvas.drawLine(padL, virtualH - padB, virtualW - padR, virtualH - padB, paint)
 
+            paint.style = Paint.Style.FILL
+            paint.color = lineColorInt
+            paint.textSize = 28f
+            paint.typeface = Typeface.DEFAULT
+            paint.textAlign = Paint.Align.CENTER
+            bars.forEachIndexed { i, week ->
+                canvas.drawText(
+                    week.weekStart.toString().takeLast(5),
+                    pts[i].x,
+                    virtualH - padB + paint.textSize + 8f,
+                    paint,
+                )
+            }
+            paint.textAlign = Paint.Align.LEFT
+
             // main stroke
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 6f
@@ -224,7 +238,7 @@ fun ProgressLineGraph(
             paint.typeface = Typeface.DEFAULT_BOLD
             paint.isAntiAlias = true
             paint.color = lineColorInt
-            val lastLabel = "${bars.last()}"
+            val lastLabel = "${bars.last().pointsEarned}"
             val labelW = paint.measureText(lastLabel)
             val labelX = (last.x - labelW / 2f).coerceIn(padL, virtualW - padR - labelW)
             val labelY = (last.y - 22f).coerceAtLeast(padT + paint.textSize)
@@ -235,7 +249,11 @@ fun ProgressLineGraph(
 
     Image(
         provider = ImageProvider(bitmap),
-        contentDescription = "Progress chart",
+        contentDescription =
+            bars.joinToString(
+                prefix = "Weekly points: ",
+                separator = "; ",
+            ) { "week of ${it.weekStart}: ${it.pointsEarned}" },
         contentScale = ContentScale.FillBounds,
         modifier = modifier.fillMaxWidth().height(graphHeight),
     )

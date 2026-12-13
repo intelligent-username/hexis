@@ -271,13 +271,19 @@ private fun PomodoroWidgetContent(
     val (timeDisplay, statusLabel, progressFraction) =
         when {
             isSessionRunning && activeSession != null -> {
+                val totalSec =
+                    if (activeSession.totalDurationSeconds > 0) activeSession.totalDurationSeconds
+                    else max((activeSession.focusMinutes * 60).toInt(), 1)
                 val remainingSec =
-                    ((activeSession.targetEndTimeMillis - nowMs + 999) / 1000).coerceIn(0, 86400).toInt()
+                    ((activeSession.targetEndTimeMillis - nowMs + 999) / 1000)
+                        .coerceIn(0, totalSec.toLong())
+                        .toInt()
                 val m = remainingSec / 60
                 val s = remainingSec % 60
                 val formatted = "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
                 val label = if (activeSession.phase == "FOCUS") "Focusing" else "Break"
-                Triple(formatted, label, 1f)
+                val fraction = (totalSec - remainingSec).toFloat() / totalSec
+                Triple(formatted, label, fraction.coerceIn(0f, 1f))
             }
             isSessionPaused && activeSession != null -> {
                 val totalSec =
@@ -307,7 +313,7 @@ private fun PomodoroWidgetContent(
             }
         }
 
-    val ringProgress = if (canResume) progressFraction else 1f
+    val ringProgress = progressFraction
     val completedCount = stats?.sessionCount ?: 0
     val totalMinutes = stats?.totalMinutes?.toInt() ?: 0
 

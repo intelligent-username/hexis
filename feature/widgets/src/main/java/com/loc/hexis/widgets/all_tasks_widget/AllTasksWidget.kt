@@ -1,4 +1,7 @@
-﻿
+﻿/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.all_tasks_widget
 
 import android.content.Context
@@ -6,7 +9,6 @@ import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.dp
 import androidx.glance.ColorFilter
@@ -40,9 +42,7 @@ import androidx.glance.preview.ExperimentalGlancePreviewApi
 import androidx.glance.preview.Preview
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
-import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
-import com.loc.hexis.widgets.R
 import com.loc.hexis.core.data.AppIntents
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.interfaces.WidgetActions
@@ -50,8 +50,10 @@ import com.loc.hexis.core.tasks.Category
 import com.loc.hexis.core.tasks.CategoryColors
 import com.loc.hexis.core.tasks.Task
 import com.loc.hexis.core.tasks.TaskRepo
+import com.loc.hexis.widgets.R
 import com.loc.hexis.widgets.WidgetSize
 import com.loc.hexis.widgets.rememberWidgetColorProviders
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -62,11 +64,12 @@ class AllTasksWidget : GlanceAppWidget(), KoinComponent {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = get<TaskRepo>()
         val themeDatastore = get<ThemeDatastore>()
+        val tasksFlow = repo.getTasksFlow()
+        val initialTasks = tasksFlow.first()
 
         provideContent {
             val scope = rememberCoroutineScope()
-            val size = LocalSize.current
-            val tasks by repo.getTasksFlow().collectAsState(emptyMap())
+            val tasks by tasksFlow.collectAsState(initialTasks)
 
             val appTheme by
                 themeDatastore
@@ -89,18 +92,16 @@ class AllTasksWidget : GlanceAppWidget(), KoinComponent {
                     isMaterialYou = isMaterialYou,
                 )
 
-            key(size, tasks) {
-                GlanceTheme(colors = colors) {
-                    Content(
-                        tasks = tasks.filter { it.value.isNotEmpty() },
-                        onUpdateTaskStatus = {
-                            scope.launch { repo.upsertTask(it.copy(status = !it.status)) }
-                        },
-                        onUpdateWidget = {
-                            scope.launch { this@AllTasksWidget.update(context, id) }
-                        },
-                    )
-                }
+            GlanceTheme(colors = colors) {
+                Content(
+                    tasks = tasks.filter { it.value.isNotEmpty() },
+                    onUpdateTaskStatus = {
+                        scope.launch { repo.upsertTask(it.copy(status = !it.status)) }
+                    },
+                    onUpdateWidget = {
+                        scope.launch { this@AllTasksWidget.update(context, id) }
+                    },
+                )
             }
         }
     }
@@ -171,7 +172,7 @@ private fun Content(
                     }
                 )
                 .clickable(
-                    androidx.glance.appwidget.action.actionStartActivity(
+                    actionStartActivity(
                         AppIntents.openMain(LocalContext.current, WidgetActions.OPEN_TASKS)
                     )
                 )
@@ -186,7 +187,9 @@ private fun Content(
                             provider = ImageProvider(R.drawable.refresh),
                             contentDescription = null,
                             colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurface),
-                            modifier = GlanceModifier.clickable { onUpdateWidget() },
+                            modifier = GlanceModifier.clickable(key = "refresh_$size") {
+                                onUpdateWidget()
+                            },
                         )
                     }
                 }
@@ -197,77 +200,56 @@ private fun Content(
             modifier = GlanceModifier.padding(horizontal = 8.dp).fillMaxSize(),
             horizontalAlignment = Alignment.Start,
         ) {
-            items(
-                tasks.mapValues { (_, tasks) -> tasks.filterNot { it.status } }
-                    .filterValues { it.isNotEmpty() }
-                    .entries
-                    .toList(),
-                itemId = { it.key.id },
-            ) { taskGroup ->
-                Column {
-                    Text(
-                        text = taskGroup.key.name,
-                        style =
-                            TextStyle(
-                                fontWeight = FontWeight.Bold,
-                                color = GlanceTheme.colors.onSurfaceVariant,
-                            ),
-                    )
-                    Spacer(GlanceModifier.height(8.dp))
-                    taskGroup.value.forEach { task ->
-                        val status = task.status
+            tasks.forEach { (category, categoryTasks) ->
+                val pendingTasks = categoryTasks.filterNot { it.status }
+                if (pendingTasks.isEmpty()) return@forEach
 
-                        Column {
-                            Column(
-                                modifier =
-                                    GlanceModifier.fillMaxWidth()
-                                        .then(
-                                            if (roundedCornerSupported) {
-                                                GlanceModifier.cornerRadius(16.dp)
-                                                    .background(
-                                                        if (!status)
-                                                            GlanceTheme.colors.secondaryContainer
-                                                        else GlanceTheme.colors.tertiaryContainer
-                                                    )
-                                            } else {
-                                                GlanceModifier.background(
-                                                    imageProvider =
-                                                        ImageProvider(R.drawable.rounded_list_top),
-                                                    colorFilter =
-                                                        ColorFilter.tint(
-                                                            if (!status)
-                                                                GlanceTheme.colors
-                                                                    .secondaryContainer
-                                                            else
-                                                                GlanceTheme.colors.tertiaryContainer
-                                                        ),
-                                                )
-                                            }
-                                        )
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        .clickable {
-                                            onUpdateTaskStatus(task)
+                item(itemId = -category.id - 1) {
+                    Column {
+                        Text(
+                            text = category.name,
+                            style =
+                                TextStyle(
+                                    fontWeight = FontWeight.Bold,
+                                    color = GlanceTheme.colors.onSurfaceVariant,
+                                ),
+                        )
+                        Spacer(GlanceModifier.height(8.dp))
+                    }
+                }
+                items(pendingTasks, itemId = { it.id }) { task ->
+                    Column {
+                        Column(
+                            modifier =
+                                GlanceModifier.fillMaxWidth()
+                                    .then(
+                                        if (roundedCornerSupported) {
+                                            GlanceModifier.cornerRadius(16.dp)
+                                                .background(GlanceTheme.colors.secondaryContainer)
+                                        } else {
+                                            GlanceModifier.background(
+                                                imageProvider =
+                                                    ImageProvider(R.drawable.rounded_list_top),
+                                                colorFilter =
+                                                    ColorFilter.tint(
+                                                        GlanceTheme.colors.secondaryContainer
+                                                    ),
+                                            )
                                         }
-                            ) {
-                                Text(
-                                    text = task.title,
-                                    modifier = GlanceModifier.fillMaxWidth().padding(8.dp),
-                                    style =
-                                        TextStyle(
-                                            color =
-                                                if (!status) {
-                                                    GlanceTheme.colors.onSecondaryContainer
-                                                } else GlanceTheme.colors.onTertiaryContainer,
-                                            textDecoration =
-                                                if (!status) {
-                                                    TextDecoration.None
-                                                } else TextDecoration.LineThrough,
-                                        ),
-                                    maxLines = 2,
-                                )
-                            }
-                            Spacer(GlanceModifier.height(4.dp))
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .clickable(key = "complete_${task.id}_$size") {
+                                        onUpdateTaskStatus(task)
+                                    }
+                        ) {
+                            Text(
+                                text = task.title,
+                                modifier = GlanceModifier.fillMaxWidth().padding(8.dp),
+                                style = TextStyle(color = GlanceTheme.colors.onSecondaryContainer),
+                                maxLines = 2,
+                            )
                         }
+                        Spacer(GlanceModifier.height(4.dp))
                     }
                 }
             }
@@ -293,7 +275,7 @@ private fun GlancePreview() {
                 ) to
                     (0..1).map { taskId ->
                         Task(
-                            id = taskId.toLong(),
+                            id = (it * 2 + taskId).toLong(),
                             categoryId = it.toLong(),
                             title = "Task $taskId, Category $it",
                             index = it,

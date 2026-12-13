@@ -1,4 +1,7 @@
-﻿
+﻿/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.notes_shortcut_widget
 
 import android.content.Context
@@ -6,9 +9,9 @@ import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,7 +32,8 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.GridCells
+import androidx.glance.appwidget.lazy.LazyVerticalGrid
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -47,10 +51,10 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import com.loc.hexis.widgets.R
 import com.loc.hexis.core.data.AppIntents
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.interfaces.WidgetActions
+import com.loc.hexis.core.note.CounterRow
 import com.loc.hexis.core.note.CountingTableData
 import com.loc.hexis.core.note.Note
 import com.loc.hexis.core.note.NoteRepo
@@ -58,7 +62,9 @@ import com.loc.hexis.core.note.NoteType
 import com.loc.hexis.core.now
 import com.loc.hexis.shared.ui.note.getContentPreview
 import com.loc.hexis.shared.ui.note.getNoteColor
+import com.loc.hexis.widgets.R
 import com.loc.hexis.widgets.rememberWidgetColorProviders
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDateTime
 import org.koin.core.component.KoinComponent
@@ -75,14 +81,16 @@ private data class NoteCardColors(
 private fun getNoteCardColors(note: Note, isDark: Boolean): NoteCardColors {
     val customColor = getNoteColor(note.getColorHex(), isDark)
     return if (customColor != Color.Unspecified) {
-        val isDarkBg = customColor.luminance() < 0.5f
+        val luminance =
+            customColor
+                .compositeOver(GlanceTheme.colors.widgetBackground.getColor(LocalContext.current))
+                .luminance()
+        val isDarkBg = 1.05f / (luminance + 0.05f) > (luminance + 0.05f) / 0.05f
         val textColor = if (isDarkBg) Color.White else Color.Black
-        val variantColor =
-            if (isDarkBg) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.7f)
         NoteCardColors(
             background = ColorProvider(customColor),
             onSurface = ColorProvider(textColor),
-            onSurfaceVariant = ColorProvider(variantColor),
+            onSurfaceVariant = ColorProvider(textColor),
             primary = ColorProvider(textColor),
         )
     } else {
@@ -112,11 +120,12 @@ class NotesShortcutWidget : GlanceAppWidget(), KoinComponent {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = get<NoteRepo>()
         val themeDatastore = get<ThemeDatastore>()
+        val notesFlow = repo.getNotesFlow()
+        val initialNotes = notesFlow.first()
 
         provideContent {
             val scope = rememberCoroutineScope()
-            val size = LocalSize.current
-            val notes by repo.getNotesFlow().collectAsState(emptyList())
+            val notes by notesFlow.collectAsState(initialNotes)
 
             val appTheme by
                 themeDatastore
@@ -148,34 +157,32 @@ class NotesShortcutWidget : GlanceAppWidget(), KoinComponent {
                     isMaterialYou = isMaterialYou,
                 )
 
-            key(size, notes) {
-                GlanceTheme(colors = colors) {
-                    NotesWidgetContent(
-                        notes = notes,
-                        isDark = isDark,
-                        onCounterAction = { noteId, rowId, isIncrement ->
-                            scope.launch {
-                                val note = repo.getNoteById(noteId) ?: return@launch
-                                val tableData = note.parseCountingTable()
-                                val updatedRows =
-                                    tableData.rows.map { r ->
-                                        if (r.id == rowId) {
-                                            if (isIncrement) r.copy(value = r.value + r.step)
-                                            else
-                                                r.copy(
-                                                    value = (r.value - r.step).coerceAtLeast(0.0)
-                                                )
-                                        } else r
-                                    }
-                                repo.upsertNote(
-                                    note
-                                        .withCountingTable(CountingTableData(updatedRows))
-                                        .copy(updatedAt = LocalDateTime.now())
-                                )
-                            }
-                        },
-                    )
-                }
+            GlanceTheme(colors = colors) {
+                NotesWidgetContent(
+                    notes = notes,
+                    isDark = isDark,
+                    onCounterAction = { noteId, rowId, isIncrement ->
+                        scope.launch {
+                            val note = repo.getNoteById(noteId) ?: return@launch
+                            val tableData = note.parseCountingTable()
+                            val updatedRows =
+                                tableData.rows.map { r ->
+                                    if (r.id == rowId) {
+                                        if (isIncrement) r.copy(value = r.value + r.step)
+                                        else
+                                            r.copy(
+                                                value = (r.value - r.step).coerceAtLeast(0.0)
+                                            )
+                                    } else r
+                                }
+                            repo.upsertNote(
+                                note
+                                    .withCountingTable(CountingTableData(updatedRows))
+                                    .copy(updatedAt = LocalDateTime.now())
+                            )
+                        }
+                    },
+                )
             }
         }
     }
@@ -311,83 +318,22 @@ private fun NotesWidgetContent(
                     )
                 }
             }
-        } else if (useTwoColumns) {
-            val col1Notes = notes.filterIndexed { index, _ -> index % 2 == 0 }
-            val col2Notes = notes.filterIndexed { index, _ -> index % 2 == 1 }
-
-            Row(modifier = GlanceModifier.fillMaxSize()) {
-                LazyColumn(modifier = GlanceModifier.defaultWeight()) {
-                    items(
-                        col1Notes,
-                        itemId = { note ->
-                            (note.id.toString() +
-                                    "_" +
-                                    note.title +
-                                    "_" +
-                                    note.content +
-                                    "_" +
-                                    note.payloadJson +
-                                    "_" +
-                                    note.updatedAt)
-                                .hashCode()
-                                .toLong()
-                        },
-                    ) { note ->
-                        NoteCardItem(
-                            note = note,
-                            isDark = isDark,
-                            onCounterAction = onCounterAction,
-                        )
-                        Spacer(modifier = GlanceModifier.height(6.dp))
-                    }
-                }
-                Spacer(modifier = GlanceModifier.width(8.dp))
-                LazyColumn(modifier = GlanceModifier.defaultWeight()) {
-                    items(
-                        col2Notes,
-                        itemId = { note ->
-                            (note.id.toString() +
-                                    "_" +
-                                    note.title +
-                                    "_" +
-                                    note.content +
-                                    "_" +
-                                    note.payloadJson +
-                                    "_" +
-                                    note.updatedAt)
-                                .hashCode()
-                                .toLong()
-                        },
-                    ) { note ->
-                        NoteCardItem(
-                            note = note,
-                            isDark = isDark,
-                            onCounterAction = onCounterAction,
-                        )
-                        Spacer(modifier = GlanceModifier.height(6.dp))
-                    }
-                }
-            }
         } else {
-            LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                items(
-                    notes,
-                    itemId = { note ->
-                        (note.id.toString() +
-                                "_" +
-                                note.title +
-                                "_" +
-                                note.content +
-                                "_" +
-                                note.payloadJson +
-                                "_" +
-                                note.updatedAt)
-                            .hashCode()
-                            .toLong()
-                    },
-                ) { note ->
-                    NoteCardItem(note = note, isDark = isDark, onCounterAction = onCounterAction)
-                    Spacer(modifier = GlanceModifier.height(6.dp))
+            LazyVerticalGrid(
+                gridCells = GridCells.Fixed(if (useTwoColumns) 2 else 1),
+                modifier = GlanceModifier.fillMaxSize(),
+            ) {
+                items(notes, itemId = { it.id }) { note ->
+                    Column(
+                        modifier =
+                            GlanceModifier.padding(
+                                start = if (useTwoColumns) 4.dp else 0.dp,
+                                end = if (useTwoColumns) 4.dp else 0.dp,
+                                bottom = 6.dp,
+                            )
+                    ) {
+                        NoteCardItem(note = note, isDark = isDark, onCounterAction = onCounterAction)
+                    }
                 }
             }
         }
@@ -451,18 +397,17 @@ private fun NoteCardItem(
                             modifier = GlanceModifier.clickable(openNoteAction),
                         )
                     } else {
-                        tableData.rows.forEachIndexed { index, row ->
+                        CounterRows(tableData.rows) { index, row ->
+                            val actionKey = "note_${note.id}_counter_${row.id}_${LocalSize.current}"
                             val valText =
                                 if (row.value % 1.0 == 0.0) row.value.toLong().toString()
                                 else row.value.toString()
                             val labelText = row.label.ifBlank { "Item ${index + 1}" }
 
-                            if (index > 0) {
-                                Spacer(modifier = GlanceModifier.height(3.dp))
-                            }
-
                             Row(
-                                modifier = GlanceModifier.fillMaxWidth(),
+                                modifier =
+                                    GlanceModifier.fillMaxWidth()
+                                        .padding(top = if (index > 0) 3.dp else 0.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -486,7 +431,7 @@ private fun NoteCardItem(
                                             GlanceModifier.cornerRadius(6.dp)
                                                 .background(GlanceTheme.colors.secondaryContainer)
                                                 .padding(horizontal = 8.dp, vertical = 2.dp)
-                                                .clickable {
+                                                .clickable(key = "${actionKey}_decrement") {
                                                     onCounterAction(note.id, row.id, false)
                                                 },
                                         contentAlignment = Alignment.Center,
@@ -523,7 +468,7 @@ private fun NoteCardItem(
                                             GlanceModifier.cornerRadius(6.dp)
                                                 .background(GlanceTheme.colors.primary)
                                                 .padding(horizontal = 8.dp, vertical = 2.dp)
-                                                .clickable {
+                                                .clickable(key = "${actionKey}_increment") {
                                                     onCounterAction(note.id, row.id, true)
                                                 },
                                         contentAlignment = Alignment.Center,
@@ -593,6 +538,26 @@ private fun NoteCardItem(
                         maxLines = 2,
                     )
                 }
+            }
+        }
+    }
+}
+
+// Glance truncates each Column after 10 children, including spacers.
+@GlanceComposable
+@Composable
+private fun CounterRows(
+    rows: List<CounterRow>,
+    startIndex: Int = 0,
+    content: @Composable (Int, CounterRow) -> Unit,
+) {
+    Column {
+        if (rows.size <= 10) {
+            rows.forEachIndexed { index, row -> content(startIndex + index, row) }
+        } else {
+            val chunkSize = (rows.size + 9) / 10
+            rows.chunked(chunkSize).forEachIndexed { index, chunk ->
+                CounterRows(chunk, startIndex + index * chunkSize, content)
             }
         }
     }

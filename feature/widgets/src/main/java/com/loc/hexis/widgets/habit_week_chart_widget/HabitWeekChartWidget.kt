@@ -1,4 +1,7 @@
-﻿
+﻿/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package com.loc.hexis.widgets.habit_week_chart_widget
 
 import android.content.Context
@@ -46,7 +49,6 @@ import androidx.glance.preview.ExperimentalGlancePreviewApi
 import androidx.glance.preview.Preview
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.loc.hexis.widgets.R
 import com.loc.hexis.core.data.AppIntents
 import com.loc.hexis.core.habits.Habit
 import com.loc.hexis.core.habits.HabitRepo
@@ -55,6 +57,7 @@ import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.interfaces.ThemeDatastore
 import com.loc.hexis.core.interfaces.WidgetActions
 import com.loc.hexis.core.now
+import com.loc.hexis.widgets.R
 import com.loc.hexis.widgets.WidgetSize
 import com.loc.hexis.widgets.rememberWidgetColorProviders
 import kotlin.math.roundToInt
@@ -181,6 +184,7 @@ private fun Content(
 ) {
     val size = LocalSize.current
     val roundedCornerSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val chartHeight = (size.height - 72.dp).coerceIn(0.dp, 90.dp)
 
     Column(
         modifier =
@@ -198,7 +202,7 @@ private fun Content(
                     }
                 )
                 .clickable(
-                    androidx.glance.appwidget.action.actionStartActivity(
+                    actionStartActivity(
                         AppIntents.openMain(LocalContext.current, WidgetActions.OPEN_HABITS_ANALYTICS)
                     )
                 )
@@ -239,7 +243,7 @@ private fun Content(
             Column(modifier = GlanceModifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                 Row(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = GlanceModifier.fillMaxWidth(),
+                    modifier = GlanceModifier.fillMaxWidth().height(chartHeight),
                 ) {
                     val data =
                         habitWithAnalytics.weeklyComparisonData.takeLast(
@@ -259,7 +263,10 @@ private fun Content(
                                 Box(
                                     modifier =
                                         GlanceModifier.width(20.dp)
-                                            .height((90 * (double.roundToInt() / maxData)).dp)
+                                            .height(
+                                                 chartHeight *
+                                                     (double / maxData).coerceIn(0.0, 1.0).toFloat()
+                                            )
                                             .then(
                                                 if (roundedCornerSupported) {
                                                     GlanceModifier.background(
@@ -279,7 +286,10 @@ private fun Content(
                                     contentAlignment = Alignment.TopCenter,
                                 ) {
                                     Text(
-                                        text = "${double.roundToInt()}",
+                                        text =
+                                            ((double * 10).roundToInt() / 10.0)
+                                                .toString()
+                                                .removeSuffix(".0"),
                                         style =
                                             TextStyle(
                                                 fontSize = 10.sp,

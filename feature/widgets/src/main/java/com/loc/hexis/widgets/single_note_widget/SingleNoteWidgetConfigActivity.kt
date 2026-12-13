@@ -1,11 +1,19 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
 package com.loc.hexis.widgets.single_note_widget
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -40,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.lifecycle.lifecycleScope
+import com.loc.hexis.core.interfaces.BiometricUtils
+import com.loc.hexis.core.interfaces.SettingsDatastore
 import com.loc.hexis.core.note.Note
 import com.loc.hexis.core.note.NoteRepo
 import com.loc.hexis.core.note.NoteType
@@ -48,6 +58,7 @@ import com.loc.hexis.shared.ui.note.getContentPreview
 import com.loc.hexis.shared.ui.theme.HexisTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
@@ -57,10 +68,12 @@ class SingleNoteWidgetConfigActivity : ComponentActivity(), KoinComponent {
 
     private val noteRepo: NoteRepo by lazy { get() }
     private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+    private val authenticationCancellation = CancellationSignal()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setResult(RESULT_CANCELED)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         appWidgetId =
             intent
@@ -68,11 +81,61 @@ class SingleNoteWidgetConfigActivity : ComponentActivity(), KoinComponent {
                 ?.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (
+            appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID ||
+                AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider !=
+                    ComponentName(this, SingleNoteWidgetReceiver::class.java)
+        ) {
             finish()
             return
         }
 
+        lifecycleScope.launch {
+            try {
+                if (get<SettingsDatastore>().getBiometricLockPref().first()) {
+                    authenticate()
+                } else {
+                    showNotePicker()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SingleNoteWidgetConfig", "Failed to unlock configuration", e)
+                finish()
+            }
+        }
+    }
+
+    private fun authenticate() {
+        val builder = BiometricPrompt.Builder(this).setTitle("Biometric Lock")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(get<BiometricUtils>().getAuthenticators())
+        } else {
+            builder.setNegativeButton(getString(android.R.string.cancel), mainExecutor) { _, _ ->
+                finish()
+            }
+        }
+        builder.build().authenticate(
+            authenticationCancellation,
+            mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (!isFinishing && !isDestroyed) showNotePicker()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    finish()
+                }
+            },
+        )
+    }
+
+    override fun onDestroy() {
+        authenticationCancellation.cancel()
+        super.onDestroy()
+    }
+
+    private fun showNotePicker() {
         setContent {
             HexisTheme(theme = Theme()) {
                 SingleNoteConfigScreen(
