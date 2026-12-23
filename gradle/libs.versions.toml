@@ -29,7 +29,7 @@ compose-multiplatform = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization-json = "1.13.0"
 spotless = "8.8.0"
-filekit = "0.14.2"
+filekit = "0.17.1"
 ktfmt = "0.61"
 browser-preloader = "1.0.3"
 
